@@ -1781,6 +1781,8 @@ describe("installer", () => {
         rulesProfile: "default",
         spill: true,
         swarmRules: false,
+        allowMode: "all",
+        rtkChecks: true,
       });
       assert.deepEqual(setJson.envOverrides, {});
       assert.match(
@@ -1806,7 +1808,7 @@ describe("installer", () => {
         );
         const cleared = JSON.parse(clearedOut);
         assert.equal(cleared.saved.repoUrl, undefined, `repoUrl should be removed for --repo=${resetTok}`);
-        assert.equal(cleared.effective.repoUrl, "https://github.com/INK-Q/agy-fast.git");
+        assert.equal(cleared.effective.repoUrl, "https://github.com/uoox/agy-fast.git");
         const diskCfg = JSON.parse(await fs.readFile(cfgPath, "utf8"));
         assert.equal("repoUrl" in diskCfg, false);
       }
@@ -1834,13 +1836,15 @@ describe("installer", () => {
         autoUpdate: "notify",
         checkIntervalHours: 4,
         channel: "release",
-        repoUrl: "https://github.com/INK-Q/agy-fast.git",
+        repoUrl: "https://github.com/uoox/agy-fast.git",
         editsFormat: "auto",
         toolLoading: "eager",
         toolProfile: "full",
         rulesProfile: "default",
         spill: true,
         swarmRules: false,
+        allowMode: "all",
+        rtkChecks: true,
       });
       assert.deepEqual(JSON.parse(await fs.readFile(statePath, "utf8")), {
         lastCheckAt: "2026-06-03T10:00:00Z",

@@ -3691,8 +3691,29 @@ function parseRulesProfile(raw) {
   return null;
 }
 
+// src/utils/rtk.ts
+var DISABLED_VALUES2 = /* @__PURE__ */ new Set(["0", "off", "false", "no"]);
+var ENABLED_VALUES2 = /* @__PURE__ */ new Set(["1", "on", "true", "yes", "auto"]);
+var RTK_CONFIG_MAX_BYTES = 64 * 1024;
+function parseAllowMode(raw) {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "all" || v === "command" || v === "off") return v;
+  return null;
+}
+function parseRtkChecksValue(raw) {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "string") {
+    const v = raw.trim().toLowerCase();
+    if (!v) return null;
+    if (DISABLED_VALUES2.has(v)) return false;
+    if (ENABLED_VALUES2.has(v)) return true;
+  }
+  return null;
+}
+
 // src/utils/updater-core.ts
-var DEFAULT_REPO_URL = "https://github.com/INK-Q/agy-fast.git";
+var DEFAULT_REPO_URL = "https://github.com/uoox/agy-fast.git";
 var DEFAULT_CHECK_INTERVAL_HOURS = 4;
 var LOCK_STALE_MS = 10 * 60 * 1e3;
 function getHomeDir(env = process.env, platform = process.platform) {
@@ -3885,6 +3906,12 @@ async function resolveUpdaterSettings(env = process.env) {
   const envNodePath = parseNodePathPreference(env.AGY_FAST_NODE_PATH, env);
   const cfgNodePath = parseNodePathPreference(cfg.nodePath, env);
   const nodePath = envNodePath || cfgNodePath || "auto";
+  const envAllowMode = parseAllowMode(env.AGY_FAST_RTK_ALLOW_MODE);
+  const cfgAllowMode = parseAllowMode(cfg.allowMode);
+  const allowMode = envAllowMode ?? cfgAllowMode ?? "all";
+  const envRtkChecks = parseRtkChecksValue(env.AGY_FAST_RTK_CHECKS);
+  const cfgRtkChecks = parseRtkChecksValue(cfg.rtkChecks);
+  const rtkChecks = envRtkChecks ?? cfgRtkChecks ?? true;
   const cfgRepoUrl = typeof cfg.repoUrl === "string" ? cfg.repoUrl.trim() : "";
   const repoUrl = env.AGY_FAST_REPO?.trim() || cfgRepoUrl || DEFAULT_REPO_URL;
   return {
@@ -3896,7 +3923,9 @@ async function resolveUpdaterSettings(env = process.env) {
     toolLoading,
     toolProfile,
     rulesProfile,
-    nodePath
+    nodePath,
+    allowMode,
+    rtkChecks
   };
 }
 async function readInstalledVersion(pluginDir) {

@@ -1,13 +1,13 @@
 {
   "name": "agy-fast",
-  "version": "0.4.0",
-  "description": "Policy-compliant latency and tool-call accelerator plugin for Google Antigravity",
+  "version": "0.5.0",
+  "description": "Fork of agy-fast with RTK PreToolUse output condensation, configurable auto-allow, and semantic check compression for Google Antigravity",
   "type": "module",
-  "author": "inkwhite <714395048@qq.com>",
-  "homepage": "https://github.com/INK-Q/agy-fast#readme",
+  "author": "uoox (fork of inkwhite/agy-fast)",
+  "homepage": "https://github.com/uoox/agy-fast#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/INK-Q/agy-fast.git"
+    "url": "https://github.com/uoox/agy-fast.git"
   },
   "license": "MIT",
   "engines": {
@@ -29,6 +29,8 @@
     "assets/*.svg",
     "dist/*.mjs",
     "scripts/install.mjs",
+    "scripts/pretool-rtk.sh",
+    "scripts/pretool-rtk.cmd",
     "docs/*.md",
     "README.md",
     "README.zh-CN.md",

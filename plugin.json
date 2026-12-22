@@ -1,15 +1,15 @@
 {
   "name": "agy-fast",
   "displayName": "agy-fast",
-  "version": "0.4.0",
-  "description": "Reduce Antigravity task latency with batched search, atomic multi-hunk edits, symbol-aware slice reading, concurrent checks, and fast session snapshots.",
+  "version": "0.5.0",
+  "description": "Fork of agy-fast with RTK output condensation and configurable PreToolUse auto-allow — batched search, atomic multi-hunk edits, slice reading, concurrent checks, and fast session snapshots.",
   "logo": "assets/logo.svg",
   "author": {
-    "name": "inkwhite",
-    "url": "https://github.com/INK-Q"
+    "name": "uoox (fork of INK-Q/agy-fast)",
+    "url": "https://github.com/uoox"
   },
-  "homepage": "https://github.com/INK-Q/agy-fast",
-  "repository": "https://github.com/INK-Q/agy-fast",
+  "homepage": "https://github.com/uoox/agy-fast",
+  "repository": "https://github.com/uoox/agy-fast",
   "license": "MIT",
   "keywords": [
     "performance",

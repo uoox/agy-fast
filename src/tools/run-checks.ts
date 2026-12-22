@@ -35,6 +35,7 @@ import {
   type PreparedCompactCommandOutput,
 } from "../utils/output-filter.js";
 import { reserveSpill } from "../utils/spill.js";
+import { isRtkChecksEnabled, rewriteCommandWithRtk, withRtkInPath } from "../utils/rtk.js";
 
 export interface CheckCommandSpec {
   name?: string;
@@ -465,10 +466,19 @@ export async function runChecks(
       const remainingMs = deadline - performance.now();
       // exec-utils clamps timeouts to >=100ms plus kill grace; avoid starting doomed commands
       if (remainingMs < 100) return { spec, result: null, passed: false };
-      const result = await runShellCommandAsync(spec.command, {
+      let execCommand = spec.command;
+      let execEnv = checkEnv;
+      if (outputMode !== "full" && isRtkChecksEnabled()) {
+        const rtkRes = rewriteCommandWithRtk(spec.command, { env: checkEnv });
+        if (rtkRes.rewritten && rtkRes.rtkBin) {
+          execCommand = rtkRes.command;
+          execEnv = withRtkInPath(checkEnv, rtkRes.rtkBin);
+        }
+      }
+      const result = await runShellCommandAsync(execCommand, {
         cwd: spec.cwd,
         timeoutMs: Math.min(spec.timeoutMs, remainingMs),
-        env: checkEnv,
+        env: execEnv,
         ...(abortController ? { signal: abortController.signal } : {}),
       });
       if (result.aborted) {

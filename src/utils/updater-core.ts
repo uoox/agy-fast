@@ -16,9 +16,10 @@ import {
   renderCompactPluginRules,
   type RulesProfile,
 } from "./rules-profile.js";
+import { parseAllowMode, parseRtkChecksValue, type AllowMode } from "./rtk.js";
 
-export const DEFAULT_REPO_URL = "https://github.com/INK-Q/agy-fast.git";
-export const DEFAULT_GITHUB_SLUG = "INK-Q/agy-fast";
+export const DEFAULT_REPO_URL = "https://github.com/uoox/agy-fast.git";
+export const DEFAULT_GITHUB_SLUG = "uoox/agy-fast";
 export const DEFAULT_CHECK_INTERVAL_HOURS = 4;
 export const LOCK_STALE_MS = 10 * 60 * 1000;
 
@@ -33,6 +34,8 @@ export const UPDATER_RUNTIME_FILES = [
   "dist/benchmark.mjs",
   "dist/updater.mjs",
   "scripts/install.mjs",
+  "scripts/pretool-rtk.sh",
+  "scripts/pretool-rtk.cmd",
   "LICENSE",
 ] as const;
 
@@ -90,6 +93,8 @@ export interface UpdaterConfig {
   toolProfile?: ToolProfile;
   rulesProfile?: RulesProfile;
   nodePath?: string;
+  allowMode?: AllowMode;
+  rtkChecks?: boolean;
 }
 
 export interface ResolvedUpdaterSettings {
@@ -102,6 +107,8 @@ export interface ResolvedUpdaterSettings {
   toolProfile: ToolProfile;
   rulesProfile: RulesProfile;
   nodePath: string;
+  allowMode: AllowMode;
+  rtkChecks: boolean;
 }
 
 export interface UpdateState {
@@ -913,6 +920,35 @@ export async function applyNodeCommandToHooksConfig(
   return true;
 }
 
+export async function applyAllowModeToHooksConfig(
+  pluginDir: string,
+  allowMode: AllowMode,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  const hooksPath = path.join(pluginDir, "hooks.json");
+  const cfg = await readJsonFile<Record<string, unknown>>(hooksPath);
+  if (!cfg) return false;
+  const cmd = platform === "win32" ? "scripts\\pretool-rtk.cmd" : "./scripts/pretool-rtk.sh";
+  const matcher = allowMode === "command" ? "run_command" : "*";
+  cfg["agy-fast-rtk"] = {
+    enabled: allowMode !== "off",
+    PreToolUse: [
+      {
+        matcher,
+        hooks: [
+          {
+            type: "command",
+            command: cmd,
+            timeout: 10,
+          },
+        ],
+      },
+    ],
+  };
+  await writeJsonAtomically(hooksPath, cfg);
+  return true;
+}
+
 export async function resolveUpdaterSettings(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ResolvedUpdaterSettings> {
@@ -952,6 +988,14 @@ export async function resolveUpdaterSettings(
   const cfgNodePath = parseNodePathPreference(cfg.nodePath, env);
   const nodePath = envNodePath || cfgNodePath || "auto";
 
+  const envAllowMode = parseAllowMode(env.AGY_FAST_RTK_ALLOW_MODE);
+  const cfgAllowMode = parseAllowMode(cfg.allowMode);
+  const allowMode: AllowMode = envAllowMode ?? cfgAllowMode ?? "all";
+
+  const envRtkChecks = parseRtkChecksValue(env.AGY_FAST_RTK_CHECKS);
+  const cfgRtkChecks = parseRtkChecksValue(cfg.rtkChecks);
+  const rtkChecks = envRtkChecks ?? cfgRtkChecks ?? true;
+
   const cfgRepoUrl = typeof cfg.repoUrl === "string" ? cfg.repoUrl.trim() : "";
   const repoUrl = env.AGY_FAST_REPO?.trim() || cfgRepoUrl || DEFAULT_REPO_URL;
 
@@ -965,6 +1009,8 @@ export async function resolveUpdaterSettings(
     toolProfile,
     rulesProfile,
     nodePath,
+    allowMode,
+    rtkChecks,
   };
 }
 
@@ -1563,6 +1609,9 @@ export async function syncRuntimeFilesAtomically(
         await fs.rm(tmp, { force: true }).catch(() => {});
       }
     }
+    if (process.platform !== "win32" && (rel === "scripts/pretool-rtk.sh" || rel === "dist/mcp-server.mjs" || rel === "scripts/install.mjs")) {
+      await fs.chmod(dst, 0o755).catch(() => {});
+    }
   }
 }
 
@@ -2049,6 +2098,7 @@ export async function runPluginUpdate(
         resolvedNode.command,
       );
       await applyNodeCommandToHooksConfig(stagingDir, resolvedNode.command);
+      await applyAllowModeToHooksConfig(stagingDir, settings.allowMode);
       let defaultRulesBackup: string | null = null;
       if (settings.rulesProfile === "compact") {
         const stagedRulesPath = path.join(stagingDir, "rules", "AGENTS.md");

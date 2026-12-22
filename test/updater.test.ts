@@ -2311,7 +2311,7 @@ rl.on("line", (line) => {
     const bomSettings = await resolveUpdaterSettings(cfgSub.env);
     assert.equal(bomSettings.mode, "auto");
     assert.equal(bomSettings.channel, "release");
-    assert.equal(bomSettings.repoUrl, "https://github.com/INK-Q/agy-fast.git");
+    assert.equal(bomSettings.repoUrl, "https://github.com/uoox/agy-fast.git");
     assert.equal(bomSettings.checkIntervalHours, 4);
 
     const checkWithBoolConfig = await runPluginUpdate({

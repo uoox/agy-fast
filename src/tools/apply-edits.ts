@@ -39,6 +39,7 @@ import {
 } from "../utils/output-filter.js";
 import { formatDidYouMeanSuffix, isEnoentError } from "../utils/path-suggest.js";
 import { reserveSpill } from "../utils/spill.js";
+import { isRtkChecksEnabled, rewriteCommandWithRtk, withRtkInPath } from "../utils/rtk.js";
 import { invalidateCachesAfterWrite } from "../utils/workspace-cache.js";
 
 export interface EditHunk {
@@ -2906,10 +2907,19 @@ export async function runApplyEdits(
       : 4000;
 
     const verifyEnv = buildNonInteractiveCheckEnv();
-    const res = await runShellCommandAsync(verifySpec.command, {
+    let execVerifyCmd = verifySpec.command;
+    let execVerifyEnv = verifyEnv;
+    if (isRtkChecksEnabled()) {
+      const rtkRes = rewriteCommandWithRtk(verifySpec.command, { env: verifyEnv });
+      if (rtkRes.rewritten && rtkRes.rtkBin) {
+        execVerifyCmd = rtkRes.command;
+        execVerifyEnv = withRtkInPath(verifyEnv, rtkRes.rtkBin);
+      }
+    }
+    const res = await runShellCommandAsync(execVerifyCmd, {
       cwd: verifyCwd,
       timeoutMs,
-      env: verifyEnv,
+      env: execVerifyEnv,
     });
 
     const status = res.timedOut

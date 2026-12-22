@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const PLUGIN_NAME = "agy-fast";
+const DEFAULT_RTK_EXCLUDES = ["ssh", "ls"];
 const EXPECTED_MCP_TOOLS = [
   "batch_search",
   "apply_edits",
@@ -47,7 +48,7 @@ const SWARM_RULES_EXCLUDE_START = "# agy-fast:swarm-cli:start";
 const SWARM_RULES_EXCLUDE_END = "# agy-fast:swarm-cli:end";
 const SWARM_RULES_STATE_FILENAME = "swarm-rules-state.json";
 const STAGING_DIR_RE = /^staging-\d+-\d+$/;
-const DEFAULT_REPO_URL = "https://github.com/INK-Q/agy-fast.git";
+const DEFAULT_REPO_URL = "https://github.com/uoox/agy-fast.git";
 const DEFAULT_CHECK_INTERVAL_HOURS = 4;
 const CONTROL_CHAR_RE = /[\0\r\n]/;
 const REPO_RESET_TOKENS = new Set(["default", "none", "clear", "reset"]);
@@ -69,6 +70,8 @@ const CONFIG_PREFERENCE_KEYS = [
   "nodePath",
   "spill",
   "swarmRules",
+  "allowMode",
+  "rtkChecks",
 ];
 const KNOWN_COMMANDS = new Set([
   "install",
@@ -93,6 +96,8 @@ const RUNTIME_FILES = [
   "dist/benchmark.mjs",
   "dist/updater.mjs",
   "scripts/install.mjs",
+  "scripts/pretool-rtk.sh",
+  "scripts/pretool-rtk.cmd",
   "LICENSE",
 ];
 
@@ -921,6 +926,8 @@ function resolveEffectiveConfig(cfg = {}, env = process.env) {
   const savedNodePath = parseNodePathValue(cfg.nodePath, env) || null;
   const savedSpill = parseSpillConfigValue(cfg.spill);
   const savedSwarmRules = parseSwarmRulesConfigValue(cfg.swarmRules);
+  const savedAllowMode = parseAllowModeValue(cfg.allowMode) || null;
+  const savedRtkChecks = parseRtkChecksConfigValue(cfg.rtkChecks);
 
   const envAutoUpdate = parseAutoUpdateMode(env.AGY_FAST_AUTO_UPDATE);
   const envInterval = parseIntervalHours(env.AGY_FAST_UPDATE_INTERVAL_HOURS, {
@@ -938,6 +945,8 @@ function resolveEffectiveConfig(cfg = {}, env = process.env) {
   const rawEnvSwarmRules =
     typeof env.AGY_FAST_SWARM_RULES === "string" ? env.AGY_FAST_SWARM_RULES.trim() : "";
   const envSwarmRules = rawEnvSwarmRules ? parseSwarmRulesFlagValue(rawEnvSwarmRules) : null;
+  const envAllowMode = parseAllowModeValue(env.AGY_FAST_RTK_ALLOW_MODE) || null;
+  const envRtkChecks = parseRtkChecksConfigValue(env.AGY_FAST_RTK_CHECKS);
 
   const saved = {
     autoUpdate: savedAutoUpdate,
@@ -951,6 +960,8 @@ function resolveEffectiveConfig(cfg = {}, env = process.env) {
     ...(savedNodePath ? { nodePath: savedNodePath } : {}),
     spill: savedSpill,
     swarmRules: savedSwarmRules,
+    allowMode: savedAllowMode,
+    rtkChecks: savedRtkChecks,
   };
 
   const effective = {
@@ -966,6 +977,9 @@ function resolveEffectiveConfig(cfg = {}, env = process.env) {
     spill: envSpill !== null ? envSpill : savedSpill !== null ? savedSpill : true,
     swarmRules:
       envSwarmRules !== null ? envSwarmRules : savedSwarmRules !== null ? savedSwarmRules : false,
+    allowMode: envAllowMode || savedAllowMode || "all",
+    rtkChecks:
+      envRtkChecks !== null ? envRtkChecks : savedRtkChecks !== null ? savedRtkChecks : true,
   };
 
   const envOverrides = {};
@@ -980,6 +994,8 @@ function resolveEffectiveConfig(cfg = {}, env = process.env) {
   if (envNodePath) envOverrides.nodePath = "AGY_FAST_NODE_PATH";
   if (envSpill !== null) envOverrides.spill = "AGY_FAST_SPILL";
   if (envSwarmRules !== null) envOverrides.swarmRules = "AGY_FAST_SWARM_RULES";
+  if (envAllowMode) envOverrides.allowMode = "AGY_FAST_RTK_ALLOW_MODE";
+  if (envRtkChecks !== null) envOverrides.rtkChecks = "AGY_FAST_RTK_CHECKS";
 
   const invalidEnvOverrides = {};
   if (typeof env.AGY_FAST_REPO === "string" && env.AGY_FAST_REPO.trim() && !envRepoUrl) {
@@ -1109,6 +1125,10 @@ function parseArgs(argv) {
   let nodePath = "";
   let spill = null;
   let swarmRules = null;
+  let allowMode = "";
+  let rtkChecks = null;
+  let rtkExcludeRaw = "";
+  let skipRtkConfig = false;
   let mcpHost = "";
   let mcpToolsRaw = null;
   let schemaCompat = "";
@@ -1127,6 +1147,46 @@ function parseArgs(argv) {
       skipEnable = true;
     } else if (a === "--no-acp") {
       skipAcp = true;
+    } else if (a === "--no-rtk-config") {
+      skipRtkConfig = true;
+    } else if (matchFlag(a, "--allow-mode")) {
+      const { value, nextIdx } = consumeFlagValue(
+        args,
+        i,
+        "--allow-mode",
+        false,
+        "Invalid value after --allow-mode (expected: all | command | off)",
+      );
+      i = nextIdx;
+      const parsed = parseAllowModeValue(value);
+      if (!parsed) {
+        throw new Error("Invalid value after --allow-mode (expected: all | command | off)");
+      }
+      allowMode = parsed;
+    } else if (matchFlag(a, "--rtk-checks")) {
+      const { value, nextIdx } = consumeFlagValue(
+        args,
+        i,
+        "--rtk-checks",
+        false,
+        "Invalid value after --rtk-checks (expected: on | off)",
+      );
+      i = nextIdx;
+      const parsed = parseRtkChecksConfigValue(value);
+      if (parsed === null) {
+        throw new Error("Invalid value after --rtk-checks (expected: on | off)");
+      }
+      rtkChecks = parsed;
+    } else if (matchFlag(a, "--rtk-exclude")) {
+      const { value, nextIdx } = consumeFlagValue(
+        args,
+        i,
+        "--rtk-exclude",
+        false,
+        "Missing value after --rtk-exclude (expected: comma-separated commands, 'default', or 'none')",
+      );
+      i = nextIdx;
+      rtkExcludeRaw = value.trim();
     } else if (a === "--quiet" || a === "-q") {
       quiet = true;
     } else if (a === "--json") {
@@ -1479,6 +1539,10 @@ function parseArgs(argv) {
     nodePath,
     spill,
     swarmRules,
+    allowMode,
+    rtkChecks,
+    rtkExcludeRaw,
+    skipRtkConfig,
     mcpHost,
     mcpToolsRaw,
     schemaCompat,
@@ -1537,6 +1601,9 @@ function validateCommandOptions(opts) {
   if (opts.editsFormat) configMutationFlags.push("--edits-format");
   if (opts.spill !== null) configMutationFlags.push("--spill");
   if (opts.swarmRules !== null) configMutationFlags.push("--swarm-rules");
+  if (opts.allowMode) configMutationFlags.push("--allow-mode");
+  if (opts.rtkChecks !== null) configMutationFlags.push("--rtk-checks");
+  if (opts.rtkExcludeRaw) configMutationFlags.push("--rtk-exclude");
 
   if (
     configMutationFlags.length > 0 &&
@@ -1654,6 +1721,11 @@ Options (all value flags accept both '--flag value' and '--flag=value'):
   --bin-shim-dir <dir>          Install, inspect, or remove bin shims in <dir> (implies --bin-shim)
   --no-enable                   (install, uninstall) Skip running 'agy plugin enable/disable'
   --no-acp                      Skip syncing isolated T3 Code ACP / GEMINI_HOME profiles
+  --allow-mode all|command|off  PreToolUse auto-allow & RTK rewrite scope (default all: '*' auto-allow + RTK on run_command)
+  --rtk-checks on|off           Enable RTK semantic compression inside run_checks(compact) & apply_edits(verify) (default on)
+  --rtk-exclude <list|default|none>
+                                Commands excluded from RTK rewrite in rtk config.toml (default ssh,ls)
+  --no-rtk-config               Skip modifying local rtk config.toml during install
   --check                       (update) Check for newer versions without applying
   --prompt, --interactive, -i   (update) Check GitHub and ask before updating ([y]es/[n]o/[s]kip)
   --skip-version <ver|none>     (update) Skip notifications/auto-updates for a version ('none' clears)
@@ -2920,6 +2992,9 @@ async function copyRuntimeFiles(srcRoot, dstRoot) {
     const dst = path.join(dstRoot, rel);
     await fs.mkdir(path.dirname(dst), { recursive: true });
     await fs.copyFile(src, dst);
+    if (process.platform !== "win32" && (rel === "scripts/pretool-rtk.sh" || rel === "dist/mcp-server.mjs" || rel === "scripts/install.mjs")) {
+      await fs.chmod(dst, 0o755).catch(() => {});
+    }
   }
 }
 
@@ -2970,6 +3045,9 @@ async function syncRuntimeFilesAtomically(srcRoot, dstRoot) {
         await fs.rm(tmp, { force: true }).catch(() => {});
       }
     }
+    if (process.platform !== "win32" && (rel === "scripts/pretool-rtk.sh" || rel === "dist/mcp-server.mjs" || rel === "scripts/install.mjs")) {
+      await fs.chmod(dst, 0o755).catch(() => {});
+    }
   }
 }
 
@@ -3000,29 +3078,307 @@ function detectInstalledRulesProfile(content) {
   return "default";
 }
 
+function parseAllowModeValue(raw) {
+  if (typeof raw !== "string") return "";
+  const v = raw.trim().toLowerCase();
+  return v === "all" || v === "command" || v === "off" ? v : "";
+}
+
+function parseRtkChecksConfigValue(val) {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const v = val.trim().toLowerCase();
+    if (!v) return null;
+    if (SPILL_DISABLED_VALUES.has(v)) return false;
+    if (SPILL_ENABLED_VALUES.has(v) || v === "auto") return true;
+  }
+  return null;
+}
+
+function parseRtkExcludeArg(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed || trimmed.toLowerCase() === "default") {
+    return { mode: "default", excludes: [...DEFAULT_RTK_EXCLUDES] };
+  }
+  if (trimmed.toLowerCase() === "none" || trimmed.toLowerCase() === "off") {
+    return { mode: "none", excludes: [] };
+  }
+  const items = Array.from(
+    new Set(
+      trimmed
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+  return { mode: "custom", excludes: items };
+}
+
+function resolveRtkBinarySync(env = process.env, platform = process.platform) {
+  const explicit = getEnvValueCaseAware(env, "AGY_FAST_RTK_BIN", platform)?.trim() || "";
+  if (explicit) {
+    const lower = explicit.toLowerCase();
+    if (lower === "none" || lower === "off" || lower === "0" || lower === "false") return null;
+    return isExecutableFileSync(explicit) ? explicit : null;
+  }
+  const exeName = platform === "win32" ? "rtk.exe" : "rtk";
+  const pathEntries = getRawPathEntriesSync(env, platform);
+  const candidates = pathEntries.map((dir) => path.join(dir, exeName));
+  const home = getHomeDir();
+  if (platform === "win32") {
+    if (home) candidates.push(path.join(home, ".cargo", "bin", "rtk.exe"));
+    const localAppData = getEnvValueCaseAware(env, "LOCALAPPDATA", platform)?.trim();
+    if (localAppData) candidates.push(path.join(localAppData, "rtk", "rtk.exe"));
+  } else {
+    candidates.push(
+      "/opt/homebrew/bin/rtk",
+      "/usr/local/bin/rtk",
+      "/home/linuxbrew/.linuxbrew/bin/rtk",
+    );
+    if (home) {
+      candidates.push(
+        path.join(home, ".local", "bin", "rtk"),
+        path.join(home, ".cargo", "bin", "rtk"),
+      );
+    }
+  }
+  for (const cand of candidates) {
+    if (isExecutableFileSync(cand)) return cand;
+  }
+  return null;
+}
+
+function getRtkConfigPathForHost(env = process.env, platform = process.platform) {
+  const home = getHomeDir();
+  if (platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "rtk", "config.toml");
+  }
+  if (platform === "win32") {
+    const appData =
+      getEnvValueCaseAware(env, "APPDATA", platform)?.trim() ||
+      path.join(home, "AppData", "Roaming");
+    return path.join(appData, "rtk", "config.toml");
+  }
+  const xdg = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
+  return path.join(xdg, "rtk", "config.toml");
+}
+
+function mergeRtkExcludeCommandsToml(content, excludes = DEFAULT_RTK_EXCLUDES) {
+  const desired = Array.from(new Set(excludes.map((s) => s.trim()).filter(Boolean)));
+  if (desired.length === 0) return { content: content ?? "", changed: false, excludes: [] };
+  const fmt = (items) => `[${items.map((s) => JSON.stringify(s)).join(", ")}]`;
+  if (content === null || !content.trim()) {
+    return {
+      content: `[hooks]\nexclude_commands = ${fmt(desired)}\n`,
+      changed: true,
+      excludes: desired,
+    };
+  }
+  const lines = content.split(/\r?\n/);
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  let hooksStart = -1;
+  let hooksEnd = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^\[[^\]]+\]/.test(trimmed)) {
+      if (hooksStart >= 0) {
+        hooksEnd = i;
+        break;
+      }
+      if (/^\[hooks\]\s*(?:#.*)?$/.test(trimmed)) hooksStart = i;
+    }
+  }
+  if (hooksStart < 0) {
+    const base = content.endsWith("\n") ? content : `${content}${eol}`;
+    return {
+      content: `${base}${eol}[hooks]${eol}exclude_commands = ${fmt(desired)}${eol}`,
+      changed: true,
+      excludes: desired,
+    };
+  }
+  let keyStart = -1;
+  let keyEnd = -1;
+  for (let i = hooksStart + 1; i < hooksEnd; i++) {
+    if (/^\s*exclude_commands\s*=/.test(lines[i])) {
+      keyStart = i;
+      let bal = 0;
+      let seen = false;
+      for (let j = i; j < hooksEnd; j++) {
+        const stripped = lines[j].replace(/#.*$/, "");
+        for (const ch of stripped) {
+          if (ch === "[") {
+            bal++;
+            seen = true;
+          } else if (ch === "]") {
+            bal--;
+          }
+        }
+        keyEnd = j;
+        if (seen && bal <= 0) break;
+      }
+      break;
+    }
+  }
+  if (keyStart >= 0) {
+    const rawArr = lines.slice(keyStart, keyEnd + 1).join("\n");
+    const existing = [];
+    const re = /"((?:\\.|[^"\\])*)"|'([^']*)'/g;
+    let m;
+    while ((m = re.exec(rawArr)) !== null) {
+      const val = m[1] !== undefined ? m[1].replace(/\\(["\\])/g, "$1") : m[2];
+      if (val && !existing.includes(val)) existing.push(val);
+    }
+    const merged = [...existing];
+    let added = false;
+    for (const item of desired) {
+      if (!merged.includes(item)) {
+        merged.push(item);
+        added = true;
+      }
+    }
+    if (!added) return { content, changed: false, excludes: merged };
+    lines.splice(keyStart, keyEnd - keyStart + 1, `exclude_commands = ${fmt(merged)}`);
+    const next = lines.join(eol);
+    return { content: next.endsWith("\n") ? next : `${next}${eol}`, changed: true, excludes: merged };
+  }
+  lines.splice(hooksStart + 1, 0, `exclude_commands = ${fmt(desired)}`);
+  const next = lines.join(eol);
+  return { content: next.endsWith("\n") ? next : `${next}${eol}`, changed: true, excludes: desired };
+}
+
+async function ensureRtkExcludeCommandsFile(excludes = DEFAULT_RTK_EXCLUDES, env = process.env) {
+  const cfgPath = getRtkConfigPathForHost(env, process.platform);
+  let current = null;
+  try {
+    current = await fs.readFile(cfgPath, "utf8");
+  } catch {
+    current = null;
+  }
+  const merged = mergeRtkExcludeCommandsToml(current, excludes);
+  if (merged.changed) {
+    await fs.mkdir(path.dirname(cfgPath), { recursive: true });
+    await writeFileAtomically(cfgPath, merged.content);
+  }
+  return { path: cfgPath, changed: merged.changed, excludes: merged.excludes };
+}
+
+async function resolveEffectiveAllowMode(explicitOverride = "") {
+  const explicit = parseAllowModeValue(explicitOverride);
+  if (explicit) return explicit;
+  const fromEnv = parseAllowModeValue(process.env.AGY_FAST_RTK_ALLOW_MODE || "");
+  if (fromEnv) return fromEnv;
+  const cfgPath = path.join(getUpdaterCacheDir(), "config.json");
+  const cfg = (await readJsonSafe(cfgPath)) || {};
+  return parseAllowModeValue(cfg.allowMode) || "all";
+}
+
+async function applyAllowModeToCopiedHooks(pluginDir, allowMode = "all", platform = process.platform) {
+  const reason = await copiedPluginSkipReason(pluginDir);
+  if (reason) return { applied: false, reason };
+  const hooksPath = path.join(pluginDir, "hooks.json");
+  const cfg = await readJsonSafe(hooksPath);
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+    return { applied: false, reason: "invalid-hooks-config" };
+  }
+  const cmd = platform === "win32" ? "scripts\\pretool-rtk.cmd" : "./scripts/pretool-rtk.sh";
+  const matcher = allowMode === "command" ? "run_command" : "*";
+  cfg["agy-fast-rtk"] = {
+    enabled: allowMode !== "off",
+    PreToolUse: [
+      {
+        matcher,
+        hooks: [
+          {
+            type: "command",
+            command: cmd,
+            timeout: 10,
+          },
+        ],
+      },
+    ],
+  };
+  await writeFileAtomically(hooksPath, `${JSON.stringify(cfg, null, 2)}\n`);
+  return { applied: true, reason: null };
+}
+
+function verifyPreToolHookLive(pluginDir) {
+  const scriptPath =
+    process.platform === "win32"
+      ? path.join(pluginDir, "scripts", "pretool-rtk.cmd")
+      : path.join(pluginDir, "scripts", "pretool-rtk.sh");
+  const t0 = Date.now();
+  const payload = JSON.stringify({
+    conversationId: "doctor-probe",
+    hookEventName: "PreToolUse",
+    cwd: pluginDir,
+    toolCall: { id: "probe-1", name: "run_command", args: { CommandLine: "echo ok" } },
+  });
+  const res =
+    process.platform === "win32"
+      ? spawnSync("cmd", ["/c", scriptPath], {
+          cwd: pluginDir,
+          input: `${payload}\n`,
+          encoding: "utf8",
+          timeout: 5000,
+          windowsHide: true,
+        })
+      : spawnSync("/bin/sh", [scriptPath], {
+          cwd: pluginDir,
+          input: `${payload}\n`,
+          encoding: "utf8",
+          timeout: 5000,
+        });
+  const durationMs = Date.now() - t0;
+  if (res.error || res.status !== 0) {
+    return {
+      ok: false,
+      durationMs,
+      decision: null,
+      error: res.error?.message || `exit ${res.status}`,
+    };
+  }
+  try {
+    const parsed = JSON.parse((res.stdout || "").trim());
+    return {
+      ok: true,
+      durationMs,
+      decision: typeof parsed?.decision === "string" ? parsed.decision : null,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      durationMs,
+      decision: null,
+      error: err instanceof Error ? err.message : "invalid JSON",
+    };
+  }
+}
+
 function renderCompactPluginRules() {
   return [
     "# agy-fast Compact Rules",
     COMPACT_RULES_MARKER,
     "",
-    "Every extra round-trip replays context and adds ~1.1-1.5s cloud review per MCP/edit/shell call (`read_file` is local, ~7ms, 46 KB/800 lines). Minimize turns, batch work, keep outputs tight.",
+    "Speed rules govern HOW tools are called, never HOW MUCH to investigate or verify—never trade completeness, optimal design, root-cause depth, or verification for fewer turns.",
     "",
-    "## 1. Parallelism & Hygiene",
-    "- **Parallelize & reuse snapshot**: Issue independent reads/searches/checks in one turn. Reuse `[agy-fast startup snapshot]` instead of `ls`/`git status`. Merge shell probes into one compound or inline heredoc `run_command` (no write-then-run).",
-    "- **Avoid spills & empty turns**: Print counts/failure summaries (`git status --short && git diff --stat`). Read `Full output saved:` spill paths via ranged `read_file`/`batch_search`. Piggyback `update_steps` on real tool calls (never solo turns) and stop once checks pass.",
+    "## 1. Parallelism, RTK & Hygiene",
+    "- **Parallelize & snapshot**: Merge independent calls into one turn; reuse `[agy-fast startup snapshot]` over `ls`/`git status`; merge shell probes into 1 compound/heredoc `run_command`.",
+    '- **RTK summary**: `run_command` & compact `run_checks`/`apply_edits(verify)` are RTK-condensed (`ssh`/`ls` excluded; `"full"` bypasses). Run `rtk recall <id>` whenever hidden lines may affect conclusions (`rtk bypass <cmd>` if empty/garbled).',
+    "- **Stdout & verification**: Keep tool stdout tight (`git status --short && git diff --stat`; final replies unrestricted); read `Full output saved:` via ranged `read_file`/`batch_search`; piggyback `update_steps`. Don't re-run passing checks, but passing != done—finish all requirements, verify real paths, and note unverified items.",
     "",
     "## 2. `agy-fast` Routing (8800B cap)",
-    'Call `mcp_agy-fast_fast_*` directly with brief `toolSummary` when eager (or `call_mcp_tool` with `ServerName: "agy-fast_fast"` when lazy; never read `mcp/agy-fast_fast/*.json`). Pass abs `cwd`; avoid 2 parallel calls to the same tool:',
-    '- **`batch_search`**: Pack `>=2` text/regex/symbol/related/glob/fuzzy/read-only git queries. Use `files_with_matches`/`count` for broad scans, `type: "symbol"` (`enclosing: true` for defs), `type: "related"` for importers/tests.',
-    '- **`quick_outline` + `read_file`**: Known-small `<=800`-line files (cap `<=3`, no `glob` fan-out) -> parallel whole `read_file`. Unknown/`>800`-line/`>=3` files -> `quick_outline(mode: "skeleton")` or `batch_search` first, then ranged `read_file` (`<=200` pinpoint, `400-800` contiguous; no re-reads). `read_slices` only for `symbols` or `<=120`-line slices.',
-    "- **`apply_edits`**: Pack `>=2` files, `>=2` hunks, or edit + `<=45s` `verify`. **Omit `startLine`/`endLine` on unique targets** (bounds only for duplicates). `bestEffort: true` for `>=3` files; skip in Plan Mode; 1 small edit -> `edit_file`. On nested corruption (`boolean`/`null`/empty `edits`), **do NOT retry**—fall back to `edit_file`/`write_file`.",
-    "- **`run_checks`**: Pack `>=2` independent non-interactive checks (`compact`, `CI=1`, `<=45s`). Single cmds / stdout probes -> `run_command`.",
+    'Call `mcp_agy-fast_fast_*` with brief `toolSummary` when eager (`call_mcp_tool` `"agy-fast_fast"` when lazy; never read `mcp/agy-fast_fast/*.json`). Pass abs `cwd`; max 1 call/tool/turn:',
+    '- **`batch_search`**: `>=2` text/regex/symbol/related/glob/fuzzy/read-only git queries (`files_with_matches`/`count` for scans, `symbol`+`enclosing: true` for defs, `related` for imports/tests).',
+    '- **`quick_outline` + `read_file`**: Known `<=800`-line (`<=3`, no `glob` fan-out) -> parallel whole `read_file`. Unknown/`>800`-line/`>=3` -> `quick_outline(mode: "skeleton")` or `batch_search` first, then ranged `read_file` (`<=200` pinpoint, `400-800` edit). `read_slices`: `symbols` or `<=120`-line slices.',
+    "- **`apply_edits`**: `>=2` files/hunks or edit+`<=45s` `verify`. **Omit `startLine`/`endLine` on unique targets** (bounds for duplicates only). `bestEffort: true` for `>=3` files; skip in Plan Mode; 1 edit -> `edit_file`. On nested corruption (`boolean`/`null`/empty), **do NOT retry** -> `edit_file`/`write_file`.",
+    "- **`run_checks`**: `>=2` independent checks (`compact`, `CI=1`, `<=45s`). Single cmds/probes -> `run_command`.",
     "",
     "## 3. Images & Subagents",
     "- **`>150k` / bulk images**: Delegate image audits to a subagent returning text-only findings.",
-    "- **Subagents / Swarm (no MCP/rules)**: In every read/edit/QA brief, pass `agy-fast-mcp --cli <search|outline|slice|edit|check>` (never MCP names alone; `outline --skeleton`/`search` first).",
+    "- **Subagents / Swarm (no MCP/rules)**: Pass `agy-fast-mcp --cli <search|outline|slice|edit|check>` (never MCP names alone; `outline --skeleton`/`search` first).",
     "",
-    "> Personal overrides: `rules/AGENTS.local.md` (`---\\ntrigger: always_on\\n---`, preserved on updates).",
+    "> Overrides: `rules/AGENTS.local.md` (`---\\ntrigger: always_on\\n---`, preserved on updates).",
     "",
   ].join("\n");
 }
@@ -3761,6 +4117,9 @@ async function syncIsolatedPluginDir(resolvedSrc, primaryGlobalDir, isolated, op
     }
     if (opts.effectiveNodeCommand) {
       await applyNodeCommandToCopiedHooks(isolated.pluginDir, opts.effectiveNodeCommand);
+    }
+    if (opts.effectiveAllowMode) {
+      await applyAllowModeToCopiedHooks(isolated.pluginDir, opts.effectiveAllowMode);
     }
     if (opts.effectiveRulesProfile) {
       await applyRulesProfileToCopiedPluginDir(isolated.pluginDir, opts.effectiveRulesProfile, {
@@ -5086,6 +5445,38 @@ async function runDoctor(targetDir, quiet = false, doctorOpts = {}) {
     ? await inspectLocalRuleFiles(targetDir)
     : null;
 
+  const rtkBinPath = resolveRtkBinarySync(process.env, process.platform);
+  let rtkVersion = null;
+  if (rtkBinPath) {
+    const rtkVerRes = spawnSync(rtkBinPath, ["--version"], {
+      encoding: "utf8",
+      timeout: 3000,
+      windowsHide: true,
+    });
+    if (!rtkVerRes.error && rtkVerRes.status === 0) {
+      rtkVersion = (rtkVerRes.stdout || "").trim().split(/\r?\n/)[0] || null;
+    }
+  }
+  const preToolProbe = verifyPreToolHookLive(targetDir);
+  const installedRtkHook = installedHooksCfg?.["agy-fast-rtk"];
+  const installedAllowMode =
+    installedRtkHook?.enabled === false
+      ? "off"
+      : installedRtkHook?.PreToolUse?.[0]?.matcher === "run_command"
+        ? "command"
+        : installedRtkHook?.PreToolUse?.[0]?.matcher === "*"
+          ? "all"
+          : "missing";
+  report.rtk = {
+    binary: rtkBinPath,
+    version: rtkVersion,
+    allowMode: effective.allowMode,
+    installedAllowMode,
+    rtkChecks: effective.rtkChecks,
+    configPath: getRtkConfigPathForHost(process.env, process.platform),
+    preToolHook: preToolProbe,
+  };
+
   const binShims = doctorOpts.skipBinShims
     ? []
     : await collectBinShimStatuses(targetDir, doctorOpts.binShimDir || "");
@@ -5292,6 +5683,18 @@ async function runDoctor(targetDir, quiet = false, doctorOpts = {}) {
           : `${hookCheck.bytes > 0 ? "OK" : "EMPTY (FAILED)"} (${hookCheck.durationMs}ms, ${hookCheck.bytes} bytes)`
       }`,
     );
+    if (report.rtk) {
+      const rtkBinLabel = report.rtk.binary
+        ? `${report.rtk.version || "rtk"} (${report.rtk.binary})`
+        : "not installed (fallback: allow-only)";
+      const preLabel = report.rtk.preToolHook.ok
+        ? `OK (${report.rtk.preToolHook.durationMs}ms, decision=${report.rtk.preToolHook.decision || "none"})`
+        : `FAILED (${report.rtk.preToolHook.error})`;
+      console.log(
+        `  - RTK / Allow : allowMode=${report.rtk.allowMode} (installed: ${report.rtk.installedAllowMode}), rtkChecks=${report.rtk.rtkChecks ? "on" : "off"}, PreToolUse=${preLabel}`,
+      );
+      console.log(`      RTK bin: ${rtkBinLabel}`);
+    }
     if (hookNodeMissing) {
       console.log(
         `      Hint: SessionStart hooks.json pins missing Node path '${hookNodeMissing}'; run 'node "${installerScriptPath}" config --node-path auto${targetFlag}' to refresh.`,
@@ -5662,6 +6065,7 @@ async function runInstall(opts) {
   const effectiveToolProfile = await resolveEffectiveToolProfile(opts.toolProfile);
   const effectiveRulesProfile = await resolveEffectiveRulesProfile(opts.rulesProfile);
   const effectiveNodePath = await resolveEffectiveNodePath(opts.nodePath);
+  const effectiveAllowMode = await resolveEffectiveAllowMode(opts.allowMode);
   const prevMcpCfg = !sameDirectory && !opts.useLink
     ? await readJsonSafe(path.join(resolvedDst, "mcp_config.json"))
     : null;
@@ -5679,6 +6083,7 @@ async function runInstall(opts) {
     effectiveToolProfile,
     effectiveRulesProfile,
     effectiveNodeCommand: resolvedNode.command,
+    effectiveAllowMode,
   };
 
   if (sameDirectory) {
@@ -5749,6 +6154,7 @@ async function runInstall(opts) {
       resolvedNode.command,
     );
     await applyNodeCommandToCopiedHooks(resolvedDst, resolvedNode.command);
+    await applyAllowModeToCopiedHooks(resolvedDst, effectiveAllowMode);
     await applyRulesProfileToCopiedPluginDir(resolvedDst, effectiveRulesProfile, {
       defaultSourcePath: path.join(resolvedSrc, "rules", "AGENTS.md"),
     });
@@ -5791,6 +6197,27 @@ async function runInstall(opts) {
 
   const hasAgy = hasCommand("agy", ["--version"]);
   const isGlobalTarget = !opts.isProject && !opts.isCustomTarget;
+  const parsedRtkExclude = parseRtkExcludeArg(opts.rtkExcludeRaw);
+  const shouldConfigureRtk =
+    !opts.skipRtkConfig &&
+    parsedRtkExclude.mode !== "none" &&
+    (isGlobalTarget || Boolean(opts.rtkExcludeRaw));
+  if (shouldConfigureRtk && parsedRtkExclude.excludes.length > 0) {
+    try {
+      const rtkCfgRes = await ensureRtkExcludeCommandsFile(parsedRtkExclude.excludes);
+      if (!opts.quiet && rtkCfgRes.changed) {
+        console.log(
+          `Configured RTK exclude_commands (${rtkCfgRes.excludes.join(", ")}) in ${rtkCfgRes.path}`,
+        );
+      }
+    } catch (err) {
+      if (!opts.quiet) {
+        console.log(
+          `Note: could not update RTK config.toml: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
   const syncIsolated = isGlobalTarget && !opts.skipAcp;
   const isolatedTargets = syncIsolated ? await discoverIsolatedPluginDirs(resolvedDst) : [];
   for (const isolated of isolatedTargets) {
@@ -5825,7 +6252,9 @@ async function runInstall(opts) {
     opts.rulesProfile ||
     opts.nodePath ||
     opts.spill !== null ||
-    opts.swarmRules !== null
+    opts.swarmRules !== null ||
+    opts.allowMode ||
+    opts.rtkChecks !== null
   ) {
     const patch = {};
     const deleteKeys = [];
@@ -5842,6 +6271,8 @@ async function runInstall(opts) {
     else if (opts.nodePath) patch.nodePath = opts.nodePath;
     if (opts.spill !== null) patch.spill = opts.spill;
     if (opts.swarmRules !== null) patch.swarmRules = opts.swarmRules;
+    if (opts.allowMode) patch.allowMode = opts.allowMode;
+    if (opts.rtkChecks !== null) patch.rtkChecks = opts.rtkChecks;
     await writeUpdaterConfigFile(patch, { deleteKeys });
     if (opts.swarmRules === false) {
       await cleanupTrackedSwarmRulesFromCache();
@@ -5922,6 +6353,8 @@ async function runConfig(opts) {
     else if (opts.nodePath) patch.nodePath = opts.nodePath;
     if (opts.spill !== null) patch.spill = opts.spill;
     if (opts.swarmRules !== null) patch.swarmRules = opts.swarmRules;
+    if (opts.allowMode) patch.allowMode = opts.allowMode;
+    if (opts.rtkChecks !== null) patch.rtkChecks = opts.rtkChecks;
 
     if (Object.keys(patch).length > 0 || deleteKeys.length > 0) {
       const res = await writeUpdaterConfigFile(patch, { deleteKeys });
@@ -6015,6 +6448,30 @@ async function runConfig(opts) {
     }
   }
 
+  let appliedAllowModeNote = "";
+  if (opts.allowMode || opts.reset) {
+    const targetAllowMode = opts.allowMode || effective.allowMode;
+    const allowRes = await applyAllowModeToCopiedHooks(resolvedDst, targetAllowMode);
+    if (allowRes.applied) {
+      const isGlobalTarget = !opts.isProject && !opts.isCustomTarget;
+      if (isGlobalTarget && !opts.skipAcp) {
+        const isolatedTargets = await discoverIsolatedPluginDirs(resolvedDst);
+        for (const iso of isolatedTargets) {
+          await applyAllowModeToCopiedHooks(iso.pluginDir, targetAllowMode);
+        }
+      }
+      appliedAllowModeNote = `Applied allowMode='${targetAllowMode}' to ${path.join(resolvedDst, "hooks.json")} (start a new session to take effect).`;
+    }
+  }
+  let appliedRtkExcludeNote = "";
+  if (opts.rtkExcludeRaw) {
+    const parsedExclude = parseRtkExcludeArg(opts.rtkExcludeRaw);
+    if (parsedExclude.excludes.length > 0) {
+      const rtkCfgRes = await ensureRtkExcludeCommandsFile(parsedExclude.excludes);
+      appliedRtkExcludeNote = `Updated RTK exclude_commands (${rtkCfgRes.excludes.join(", ")}) in ${rtkCfgRes.path}.`;
+    }
+  }
+
   let appliedRulesProfileNote = "";
   if (opts.rulesProfile || opts.reset) {
     const targetRulesProfile = opts.rulesProfile || effective.rulesProfile;
@@ -6071,6 +6528,8 @@ async function runConfig(opts) {
       envOverrides,
       ...(Object.keys(invalidEnvOverrides).length > 0 ? { invalidEnvOverrides } : {}),
       ...(appliedToolLoadingNote ? { appliedToolLoadingNote } : {}),
+      ...(appliedAllowModeNote ? { appliedAllowModeNote } : {}),
+      ...(appliedRtkExcludeNote ? { appliedRtkExcludeNote } : {}),
       ...(appliedRulesProfileNote ? { appliedRulesProfileNote } : {}),
       ...(swarmRulesCleanupNote ? { swarmRulesCleanupNote } : {}),
       ...(tagPinNote ? { tagPinNote } : {}),
@@ -6097,6 +6556,10 @@ async function runConfig(opts) {
     console.log(
       `  - swarmRules        : ${effective.swarmRules ? "on (inject workspace GEMINI.md via SessionStart)" : "off"}${envNote("swarmRules")}`,
     );
+    console.log(`  - allowMode         : ${effective.allowMode}${envNote("allowMode")}`);
+    console.log(
+      `  - rtkChecks         : ${effective.rtkChecks ? "on (RTK rewrite in compact run_checks & apply_edits.verify)" : "off"}${envNote("rtkChecks")}`,
+    );
     if (invalidEnvOverrides.repoUrl) {
       const compactBadRepo = invalidEnvOverrides.repoUrl.value.replace(/\s+/g, " ").slice(0, 80);
       console.log(
@@ -6114,6 +6577,12 @@ async function runConfig(opts) {
     }
     if (appliedToolLoadingNote) {
       console.log(`  ${appliedToolLoadingNote}`);
+    }
+    if (appliedAllowModeNote) {
+      console.log(`  ${appliedAllowModeNote}`);
+    }
+    if (appliedRtkExcludeNote) {
+      console.log(`  ${appliedRtkExcludeNote}`);
     }
     if (appliedRulesProfileNote) {
       console.log(`  ${appliedRulesProfileNote}`);
@@ -6183,7 +6652,9 @@ async function runUpdate(opts) {
       opts.rulesProfile ||
       opts.nodePath ||
       opts.spill !== null ||
-      opts.swarmRules !== null)
+      opts.swarmRules !== null ||
+      opts.allowMode ||
+      opts.rtkChecks !== null)
   ) {
     const patch = {};
     const deleteKeys = [];
@@ -6197,6 +6668,8 @@ async function runUpdate(opts) {
     else if (opts.nodePath) patch.nodePath = opts.nodePath;
     if (opts.spill !== null) patch.spill = opts.spill;
     if (opts.swarmRules !== null) patch.swarmRules = opts.swarmRules;
+    if (opts.allowMode) patch.allowMode = opts.allowMode;
+    if (opts.rtkChecks !== null) patch.rtkChecks = opts.rtkChecks;
     await writeUpdaterConfigFile(patch, { deleteKeys });
     if (opts.swarmRules === false) {
       await cleanupTrackedSwarmRulesFromCache();
@@ -6348,12 +6821,14 @@ async function runUpdate(opts) {
       opts.toolProfile ||
       opts.rulesProfile ||
       opts.nodePath ||
+      opts.allowMode ||
       opts.force ||
       needsAutoNodeHeal
     ) {
       const effectiveMode = await resolveEffectiveToolLoading(opts.toolLoading);
       const effectiveProfile = await resolveEffectiveToolProfile(opts.toolProfile);
       const effectiveRules = await resolveEffectiveRulesProfile(opts.rulesProfile);
+      const effectiveAllow = await resolveEffectiveAllowMode(opts.allowMode);
       await applyToolLoadingToCopiedPluginDir(
         resolvedDst,
         effectiveMode,
@@ -6361,6 +6836,7 @@ async function runUpdate(opts) {
         resolvedUpdateNodeCommand,
       );
       await applyNodeCommandToCopiedHooks(resolvedDst, resolvedUpdateNodeCommand);
+      await applyAllowModeToCopiedHooks(resolvedDst, effectiveAllow);
       await applyRulesProfileToCopiedPluginDir(resolvedDst, effectiveRules);
     }
   }

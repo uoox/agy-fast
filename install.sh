@@ -11,7 +11,7 @@ set -eu
 #   curl -fsSL https://raw.githubusercontent.com/INK-Q/agy-fast/main/install.sh | sh
 
 PLUGIN_NAME="agy-fast"
-DEFAULT_REPO="https://github.com/INK-Q/agy-fast.git"
+DEFAULT_REPO="https://github.com/uoox/agy-fast.git"
 if [ -n "${HOME:-}" ]; then
   DEFAULT_TARGET="${HOME}/.gemini/config/plugins/${PLUGIN_NAME}"
 else
@@ -62,7 +62,7 @@ for arg in "$@"; do
     --)
       break
       ;;
-    --target|--project|--bin-shim-dir|--auto-update|--interval|--channel|--repo|--edits-format|--tool-loading|--profile|--rules-profile|--node-path|--spill|--swarm-rules|--skip-version|--host|--tools|--schema-compat)
+    --target|--project|--bin-shim-dir|--auto-update|--interval|--channel|--repo|--edits-format|--tool-loading|--profile|--rules-profile|--node-path|--spill|--swarm-rules|--allow-mode|--rtk-checks|--rtk-exclude|--skip-version|--host|--tools|--schema-compat)
       EXPECT_VAL=1
       ;;
     -h|--help)

@@ -7,5 +7,19 @@
         "timeout": 5
       }
     ]
+  },
+  "agy-fast-rtk": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/pretool-rtk.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
